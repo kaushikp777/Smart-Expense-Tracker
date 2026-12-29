@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Expense Tracker</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1040px;padding:4vw 20px;background:#f5f5ef;color:#153933;font:16px system-ui}
+header,.row,li{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #d7ddd6;padding-bottom:20px}
+b.logo{background:#174e40;color:#d4fc80;border-radius:12px;padding:8px 13px;margin-right:8px}
+h1{font-size:clamp(28px,5vw,44px);letter-spacing:-.04em;margin:30px 0}
+h2{font-size:19px;margin:0 0 14px}
+main{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}
+section,dialog{background:white;padding:24px;border-radius:22px;border:1px solid #e2e5dd;color:inherit;min-width:0}
+section:first-child{background:#124c40;color:white}
+strong{display:block;font-size:clamp(28px,5vw,48px);letter-spacing:-.04em;overflow-wrap:anywhere;margin:12px 0}
+progress{width:100%;height:12px;accent-color:#cefa7e;margin:16px 0}
+progress::-webkit-progress-bar{background:#407266;border-radius:10px}
+progress::-webkit-progress-value{background:#cefa7e;border-radius:10px}
+button,input,select{font:inherit;border:1px solid #dce2da;border-radius:11px;padding:11px;background:white;color:inherit;max-width:100%}
+button{cursor:pointer;font-weight:600;font-size:14px;color:#174e40}
+button:hover{background:#dff6c0}
+.primary{background:#cdf781;border-color:transparent;padding:14px 20px}
+#ledger{margin-top:16px}
+ul{list-style:none;padding:0;margin:0}
+li{border-top:1px solid #edf0eb;padding:15px 0}
+li div{flex:1;min-width:110px;overflow-wrap:anywhere}
+small,p,footer{color:#586e67;font-size:14px}
+small{display:block;margin-top:4px}
+footer{margin:20px 0}
+dialog{width:min(390px,94vw)}
+dialog::backdrop{background:#102d2877}
+label{display:block;margin-bottom:14px}
+label>*{display:block;width:100%;margin-top:5px}
+#split div{margin-top:12px;background:linear-gradient(to right,#e3f4dd var(--share),#f6f7f4 0);padding:8px;border-radius:8px;font-size:14px}
+#empty{text-align:center;padding:32px 0}
+@media(max-width:680px){main{grid-template-columns:1fr}section{padding:18px}header{padding-top:12px}li div{flex-basis:100%}}
+</style>
+<header><div><b class="logo">₹</b><b>Smart Expense Tracker</b></div><input aria-label="Month" type="month" id="month" required></header>
+<div class="row"><h1>Monthly overview</h1><button class="primary" id="add">＋ Add expense</button></div>
+<main>
+<section><div class="row">Total spent<button id="set">Set budget</button></div>
+<strong id="total"></strong><progress id="bar" aria-label="Budget used" max="100" value="0"></progress>
+<div id="balance"></div></section>
+<section><h2>Spending by category</h2><div id="split"></div></section>
+</main>
+<section id="ledger"><div class="row"><h2>Expenses</h2><button id="download">Export CSV ↓</button></div>
+<p id="empty">No expenses this month. Add your first expense to see it here.</p><ul id="list"></ul></section>
+<footer>Saved in this browser only. Export each month before clearing browser data.</footer>
+<dialog id="entry"><form id="expenseForm">
+<h2 id="heading">Add expense</h2>
+<label>Description<input id="note" required maxlength="80" pattern=".*\S.*" placeholder="e.g. Lunch"></label>
+<label>Amount (₹)<input id="amount" type="number" required min=".01" max="999999999" step=".01"></label>
+<label>Category<select id="category"><option>Food</option><option>Travel</option><option>Housing</option><option>Shopping</option><option>Study</option><option>Health</option><option>Other</option></select></label>
+<label>Date<input id="date" type="date" required></label>
+<div class="row"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save expense</button></div></form></dialog>
+<dialog id="limit"><form id="budgetForm"><h2>Monthly budget</h2>
+<label>Budget (₹, enter 0 to remove)<input id="budget" type="number" min="0" max="999999999" step=".01" required></label>
+<div class="row"><button type="button" onclick="this.closest('dialog').close()">Cancel</button><button class="primary">Save budget</button></div></form></dialog>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const key = 'smart-expenses-v1';
+const today = () => {
+  const d = new Date();
+  return new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+};
+const money = paise => (paise/100).toLocaleString('en-IN',{style:'currency',currency:'INR'});
+const paise = id => Math.round(el(id).valueAsNumber*100);
+let data = {items:[], budgets:{}};
+try {
+  data = JSON.parse(localStorage.getItem(key)) || data;
+} catch {
+  alert('Cannot read saved data. Check your browser storage settings.');
+}
+let month = today().slice(0,7);
+let editing = -1;
+function save(next) {
+  try {
+    localStorage.setItem(key,JSON.stringify(next));
+    data = next;
+    return true;
+  } catch {
+    alert('Could not save. Check browser storage and try again.');
+    return false;
+  }
+}
+function rows() {
+  return data.items.filter(x=>x.date.slice(0,7)===month).sort((a,b)=>b.date.localeCompare(a.date));
+}
+function node(tag,text) {
+  const n = document.createElement(tag);
+  n.textContent = text;
+  return n;
+}
+function render() {
+  el('month').value = month;
+  const items = rows(), budget = data.budgets[month] || 0;
+  const total = items.reduce((sum,x)=>sum+x.amount,0);
+  el('total').textContent = money(total);
+  el('bar').value = budget ? Math.min(100,total*100/budget) : 0;
+  el('set').textContent = budget ? 'Edit budget' : 'Set budget';
+  el('balance').textContent = budget ? money(Math.abs(budget-total)) +
+    (total>budget?' over budget':' left')+' · Budget '+money(budget) : 'Set a budget to track what’s left.';
+  el('empty').hidden = !!items.length;
+  el('download').disabled = !items.length;
+  el('list').replaceChildren();
+  const groups = new Map();
+  for (const x of items) {
+    groups.set(x.category,(groups.get(x.category)||0)+x.amount);
+    const li = node('li',''), info = node('div',x.note);
+    info.append(node('small',x.category+' · '+x.date));
+    const edit = node('button','Edit'), remove = node('button','Delete');
+    edit.onclick = ()=>openEntry(data.items.indexOf(x));
+    remove.onclick = ()=>{
+      if (confirm('Delete '+x.note+'?') && save({...data,items:data.items.filter(item=>item!==x)})) render();
+    };
+    li.append(info,node('b',money(x.amount)),edit,remove);
+    el('list').append(li);
+  }
+  el('split').replaceChildren();
+  if (!items.length) el('split').append(node('p','Your biggest spending categories will appear here.'));
+  for (const [name,value] of [...groups].sort((a,b)=>b[1]-a[1])) {
+    const line = node('div',name);
+    line.className = 'row';
+    line.style.setProperty('--share',100*value/total+'%');
+    line.append(node('b',money(value)));
+    el('split').append(line);
+  }
+}
+function openEntry(index) {
+  editing = index;
+  const x = data.items[index];
+  el('expenseForm').reset();
+  el('heading').textContent = x?'Edit expense':'Add expense';
+  el('date').value = x?.date || (today().startsWith(month)?today():month+'-01');
+  if (x) {
+    el('note').value = x.note;
+    el('amount').value = x.amount/100;
+    el('category').value = x.category;
+  }
+  el('entry').showModal();
+}
+el('month').onchange = e=>{
+  if(e.target.validity.valid && /^\d{4}-\d{2}$/.test(e.target.value)) month=e.target.value;
+  render();
+};
+el('add').onclick = ()=>openEntry(-1);
+el('expenseForm').onsubmit = e=>{
+  e.preventDefault();
+  const x = {note:el('note').value.trim(),amount:paise('amount'),date:el('date').value,category:el('category').value};
+  const items = [...data.items];
+  items[editing<0?items.length:editing] = x;
+  if (!save({...data,items})) return;
+  month=x.date.slice(0,7);
+  el('entry').close();
+  render();
+};
+el('set').onclick = ()=>{
+  el('budget').value = data.budgets[month]/100 || '';
+  el('limit').showModal();
+};
+el('budgetForm').onsubmit = e=>{
+  e.preventDefault();
+  if (!save({...data,budgets:{...data.budgets,[month]:paise('budget')}})) return;
+  el('limit').close();
+  render();
+};
+el('download').onclick = ()=>{
+  const quote = s => '"' + (/^[=+@-]/.test(s)?"'":'') + s.replaceAll('"','""') + '"';
+  const lines = rows().map(x=>[x.date,quote(x.note),x.category,(x.amount/100).toFixed(2)].join(','));
+  const link = node('a','');
+  link.href = URL.createObjectURL(new Blob(['Date,Description,Category,INR\r\n'+lines.join('\r\n')],{type:'text/csv'}));
+  link.download = 'expenses-'+month+'.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+render();
+</script>
+</html>
